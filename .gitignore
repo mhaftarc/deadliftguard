@@ -1,0 +1,11 @@
+# data and models are not in git (shared drive)
+data/
+models/
+
+# python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# editor
+.vscode/
