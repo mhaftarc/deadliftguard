@@ -56,26 +56,93 @@ flowchart TD
 
 ## Tech
 
-- Python, OpenCV, NumPy
-- Pose estimation: ready-made tool (e.g. MediaPipe)
-- Model training: scikit-learn, PyTorch
+- Python, OpenCV, NumPy, SciPy, Matplotlib
+- Pose estimation: MediaPipe Pose Landmarker (ready-made, 33 body points)
+- Model training: scikit-learn
 - Tests: pytest
 
-
-## Repo structure (planned)
+## Setup
 
 ```
-src/
-  capture/        video input
-  pose/           pose estimation
-  barbell/        barbell detection and tracking
-  analysis/       angles, features, rep segmentation
-  training/       data preparation and model training
-  app/            the live app
-tests/            unit tests
-docs/             notes and agreements (data formats, labels)
+pip install -r requirements.txt
+mkdir -p models
+curl -L -o models/pose_landmarker_full.task https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task
+```
+
+Videos are not in git (too big), they are on our shared drive. Put them in `data/raw/`.
+`data/`, `models/` and `out/` are in `.gitignore`.
+
+All scripts are run from the main repo folder, e.g. `python scripts/make_reps.py`.
+
+## How to run it (current workflow)
+
+Offline part, in this order. Every step reads the files from the step before, so if you change something in the middle you only need to run from that step down.
+
+```
+data/raw/*.MOV
+   | python scripts/extract_keypoints.py
+   v
+data/processed/<stem>.keypoints.npy + <stem>.meta.json
+   | python scripts/make_reps.py
+   v
+data/reps.csv  (+ plots in out/reps/)
+   | python scripts/build_features.py
+   v
+data/features.csv
+   | python scripts/plot_features.py   -> out/features_hist.png
+```
+
+1. **extract_keypoints.py** - runs MediaPipe on every video from `data/recordings.csv` and saves the keypoints `(frames, 33, 4)` and a small meta file (size, fps, person). Slow, only needed when there are new videos.
+2. **make_reps.py** - splits every set into single reps using the wrist height (wrists high = lockout, low = bar on the floor). Saves `data/reps.csv` with frame ranges and a plot for each video so you can check the cuts.
+3. **build_features.py** - for every rep finds the start and lockout frame and calculates the features (knee/hip/trunk angle at the start, hip angle at the top). One row per rep in `data/features.csv`.
+4. **plot_features.py** - histograms of each feature for good reps vs each mistake, to see which features actually help.
+
+Live demo (camera or video file):
+
+```
+python scripts/live_demo.py                                       # webcam
+python scripts/live_demo.py --src data/raw/Poprawne_michal_1.MOV  # video
+python scripts/live_demo.py --src ... --save out/demo.mp4         # save result
+```
+
+Draws the skeleton, shows knee/hip/trunk angles and counts reps. No form check yet, that comes with the model.
+
+## Repo structure
+
+```
+scripts/
+  extract_keypoints.py   video -> keypoints
+  make_reps.py           keypoints -> reps.csv
+  build_features.py      reps -> features.csv
+  plot_features.py       feature histograms
+  live_demo.py           live skeleton + angles + rep counter
+src/analysis/
+  landmarks.py           mediapipe point numbers (L_KNEE = 25 etc.)
+  pixels.py              loading keypoints, converting to pixels
+  angles.py              joint angle, trunk angle
+  segment.py             splitting a set into reps
+  features.py            features of one rep (used for training and later in the app)
+tests/                   unit tests
+docs/contracts.md        data formats and labels we agreed on
+data/                    (not in git) videos, keypoints, csv files
+out/                     (not in git) plots and demo videos
 ```
 
 ## Status
 
-Work in progress. So far: joint angle calculation with tests.
+Done:
+- 10 recordings (2 people), keypoints extracted, 94 reps cut automatically
+- features at the start of the rep, knee angle and trunk angle clearly separate good reps from the bad ones
+- live demo with angles and rep counter
+
+Next:
+- labels for every rep (`labels.csv`)
+- first model (random forest, train on one person, test on the other)
+- features for the back and the bar
+- barbell detection (Hough circles around the hands)
+- form check in the live app
+
+Known problems:
+- MediaPipe puts the knee in the wrong place when the plate covers it or with baggy pants
+- rounded back is hard to see with one 2D camera
+- no recordings of `no_lockout` yet
